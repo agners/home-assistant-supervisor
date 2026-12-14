@@ -231,6 +231,80 @@ async def test_block_till_done_from_tracked_task(coresys: CoreSys):
     await asyncio.wait_for(coresys.create_task(coresys.block_till_done()), 1)
 
 
+async def test_block_till_done_timeout(
+    coresys: CoreSys, caplog: pytest.LogCaptureFixture
+):
+    """Test block_till_done gives up after the timeout and names what is left."""
+    event = asyncio.Event()
+
+    async def hung_task() -> None:
+        """Run until the event is set."""
+        await event.wait()
+
+    task = coresys.create_task(hung_task())
+
+    assert await coresys.block_till_done(timeout=0.01) is False
+    assert "Task(s) still running after waiting 0 seconds: " in caplog.text
+    assert "hung_task" in caplog.text
+
+    event.set()
+    assert await coresys.block_till_done(timeout=1) is True
+    assert task.done()
+
+
+async def test_block_till_done_callers_do_not_wait_for_each_other(coresys: CoreSys):
+    """Test two tracked tasks in block_till_done both return."""
+    event = asyncio.Event()
+    coresys.create_task(event.wait())
+    first = coresys.create_task(coresys.block_till_done(timeout=1))
+    second = coresys.create_task(coresys.block_till_done(timeout=1))
+    await asyncio.sleep(0.01)
+    assert not first.done()
+    assert not second.done()
+
+    event.set()
+
+    assert await first is True
+    assert await second is True
+
+
+async def test_shield(coresys: CoreSys):
+    """Test shield runs a coroutine in a tracked task the caller cannot cancel."""
+    event = asyncio.Event()
+    done = False
+
+    async def operation() -> str:
+        """Finish once the event is set."""
+        nonlocal done
+        await event.wait()
+        done = True
+        return "result"
+
+    async def caller() -> str:
+        """Await the shielded operation."""
+        return await coresys.shield(operation())
+
+    caller_task = asyncio.create_task(caller())
+    await asyncio.sleep(0)
+    caller_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller_task
+
+    coresys.call_later(0.01, event.set)
+    await coresys.block_till_done()
+    assert done
+
+
+async def test_shield_returns_result(coresys: CoreSys):
+    """Test shield passes on the result of the coroutine."""
+
+    async def operation() -> str:
+        """Return a value."""
+        return "result"
+
+    assert await coresys.shield(operation()) == "result"
+
+
 async def test_block_till_done_with_asyncio_sleep_patched(coresys: CoreSys):
     """Test block_till_done still yields to the loop when a test patches asyncio.sleep."""
     called = False

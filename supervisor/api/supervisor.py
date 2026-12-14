@@ -169,7 +169,7 @@ class APISupervisor(CoreSysAttributes):
 
         # Remove: 2022.9
         if ATTR_APPS_REPOSITORIES in body:
-            await asyncio.shield(
+            await self.sys_shield(
                 self.sys_store.update_repositories(set(body[ATTR_APPS_REPOSITORIES]))
             )
 
@@ -272,20 +272,20 @@ class APISupervisor(CoreSysAttributes):
     async def reload(self, request: web.Request) -> None:
         """Reload apps, configuration, etc."""
         await asyncio.gather(
-            asyncio.shield(self.sys_updater.reload()),
-            asyncio.shield(self.sys_homeassistant.secrets.reload()),
-            asyncio.shield(self.sys_resolution.evaluate.evaluate_system()),
+            self.sys_shield(self.sys_updater.reload()),
+            self.sys_shield(self.sys_homeassistant.secrets.reload()),
+            self.sys_shield(self.sys_resolution.evaluate.evaluate_system()),
         )
 
     @api_process
     def repair(self, request: web.Request) -> Awaitable[None]:
         """Try to repair the local setup / overlayfs."""
-        return asyncio.shield(self.sys_core.repair())
+        return self.sys_shield(self.sys_core.repair())
 
     @api_process
     def restart(self, request: web.Request) -> Awaitable[None]:
         """Soft restart Supervisor."""
-        return asyncio.shield(self.sys_supervisor.restart())
+        return self.sys_shield(self.sys_supervisor.restart())
 
     @api_process_raw(CONTENT_TYPE_TEXT, error_type=CONTENT_TYPE_TEXT)
     async def logs(self, request: web.Request) -> bytes:

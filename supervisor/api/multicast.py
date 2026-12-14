@@ -1,6 +1,5 @@
 """Init file for Supervisor Multicast RESTful API."""
 
-import asyncio
 import logging
 from typing import Any
 
@@ -34,6 +33,6 @@ class APIMulticast(APIPlugin[PluginMulticast]):
 
         if ATTR_ENABLED in body:
             if body[ATTR_ENABLED]:
-                await asyncio.shield(self.plugin.enable())
+                await self.sys_shield(self.plugin.enable())
             else:
-                await asyncio.shield(self.plugin.disable())
+                await self.sys_shield(self.plugin.disable())

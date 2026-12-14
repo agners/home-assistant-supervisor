@@ -1,6 +1,5 @@
 """Init file for Supervisor Home Assistant RESTful API."""
 
-import asyncio
 from collections.abc import Awaitable
 import logging
 from typing import Any
@@ -225,13 +224,13 @@ class APIHomeAssistant(CoreSysAttributes):
         body = await api_validate(SCHEMA_STOP, request)
         await self._check_offline_migration(force=body[ATTR_FORCE])
 
-        return await asyncio.shield(self.sys_homeassistant.core.stop())
+        return await self.sys_shield(self.sys_homeassistant.core.stop())
 
     @api_process
     @require_running_system
     def start(self, request: web.Request) -> Awaitable[None]:
         """Start Home Assistant."""
-        return asyncio.shield(self.sys_homeassistant.core.start())
+        return self.sys_shield(self.sys_homeassistant.core.start())
 
     @api_process
     @require_running_system
@@ -240,7 +239,7 @@ class APIHomeAssistant(CoreSysAttributes):
         body = await api_validate(SCHEMA_RESTART, request)
         await self._check_offline_migration(force=body[ATTR_FORCE])
 
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_homeassistant.core.restart(safe_mode=body[ATTR_SAFE_MODE])
         )
 
@@ -251,7 +250,7 @@ class APIHomeAssistant(CoreSysAttributes):
         body = await api_validate(SCHEMA_RESTART, request)
         await self._check_offline_migration(force=body[ATTR_FORCE])
 
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_homeassistant.core.rebuild(safe_mode=body[ATTR_SAFE_MODE])
         )
 

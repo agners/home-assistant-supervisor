@@ -1,6 +1,5 @@
 """REST API for time and date configuration."""
 
-import asyncio
 import re
 from typing import Any
 
@@ -54,7 +53,7 @@ class APITime(CoreSysAttributes):
         self._check_available()
         body = await api_validate(SCHEMA_OPTIONS, request)
 
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_host.control.set_ntp_servers(
                 servers=body.get(ATTR_SERVERS),
                 fallback_servers=body.get(ATTR_FALLBACK_SERVERS),

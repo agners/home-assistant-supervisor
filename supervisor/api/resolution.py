@@ -1,6 +1,5 @@
 """Handle REST API for resolution."""
 
-import asyncio
 from collections.abc import Awaitable
 from dataclasses import asdict
 from typing import Any
@@ -164,7 +163,7 @@ class APIResolution(CoreSysAttributes):
     @api_process
     def healthcheck(self, request: web.Request) -> Awaitable[None]:
         """Run backend healthcheck."""
-        return asyncio.shield(self.sys_resolution.healthcheck())
+        return self.sys_shield(self.sys_resolution.healthcheck())
 
     @api_process
     async def options_check(self, request: web.Request) -> None:

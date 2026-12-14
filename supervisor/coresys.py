@@ -112,6 +112,8 @@ class CoreSys:
         self._set_task_context: list[Callable[[Context], Context]] = []
         self._active_tasks: set[asyncio.Task] = set()
         self._background_tasks: set[asyncio.Task] = set()
+        # Tasks inside block_till_done, they must not wait for each other
+        self._blocking_tasks: set[asyncio.Task] = set()
 
     async def load_config(self) -> Self:
         """Load config in executor."""
@@ -678,29 +680,62 @@ class CoreSys:
         """
         return self._track_task(coroutine, self._background_tasks, eager_start)
 
-    async def block_till_done(self, wait_background_tasks: bool = False) -> None:
+    def shield(self, coroutine: Coroutine[Any, Any, T]) -> asyncio.Future[T]:
+        """Run a coroutine in a task the caller's cancellation does not reach.
+
+        Unlike asyncio.shield on a bare coroutine, block_till_done sees the task.
+        """
+        return asyncio.shield(self.create_task(coroutine))
+
+    async def block_till_done(
+        self, wait_background_tasks: bool = False, *, timeout: float | None = None
+    ) -> bool:
         """Wait until all tasks are done, including tasks created while waiting.
 
-        Used by tests. Skips the calling task and tasks being cancelled, but not
-        tasks awaiting the caller, so calling it from a task another tracked
-        task awaits deadlocks. Callbacks scheduled with call_later or call_at
-        are not waited for until they run and create a task.
+        Returns False if tasks are still running after the timeout. Skips the
+        calling task, tasks being cancelled and tasks waiting here themselves,
+        but not tasks awaiting the caller, so calling it from a task another
+        tracked task awaits blocks until the timeout. Callbacks scheduled with
+        call_later or call_at are not waited for until they run and create a
+        task. Returns without yielding to the event loop once no task is left.
         """
         # Bound at import so tests patching asyncio.sleep cannot stop this yielding
         await _sleep(0)
         current_task = asyncio.current_task()
-        while tasks := [
+        assert current_task
+        logged: set[asyncio.Task] = set()
+        self._blocking_tasks.add(current_task)
+        try:
+            async with asyncio.timeout(timeout):
+                while tasks := self._tasks_to_block_on(wait_background_tasks):
+                    _, pending = await asyncio.wait(tasks, timeout=BLOCK_LOG_INTERVAL)
+                    for task in pending - logged:
+                        _LOGGER.warning("Still waiting for task: %s", task)
+                    logged |= pending
+        except TimeoutError:
+            _LOGGER.warning(
+                "Task(s) still running after waiting %d seconds: %s",
+                timeout,
+                ", ".join(
+                    str(task) for task in self._tasks_to_block_on(wait_background_tasks)
+                ),
+            )
+            return False
+        finally:
+            self._blocking_tasks.discard(current_task)
+        return True
+
+    def _tasks_to_block_on(self, wait_background_tasks: bool) -> list[asyncio.Task]:
+        """Return the tasks block_till_done has to wait for."""
+        return [
             task
             for task in (
                 self._active_tasks | self._background_tasks
                 if wait_background_tasks
                 else self._active_tasks
             )
-            if task is not current_task and not task.cancelling()
-        ]:
-            _, pending = await asyncio.wait(tasks, timeout=BLOCK_LOG_INTERVAL)
-            for task in pending:
-                _LOGGER.warning("Still waiting for task: %s", task)
+            if task not in self._blocking_tasks and not task.cancelling()
+        ]
 
     def call_later(
         self,
@@ -927,6 +962,10 @@ class CoreSysAttributes:
     ) -> asyncio.Task:
         """Create an async task."""
         return self.coresys.create_task(coroutine, eager_start=eager_start)
+
+    def sys_shield(self, coroutine: Coroutine[Any, Any, T]) -> asyncio.Future[T]:
+        """Run a coroutine in a task the caller's cancellation does not reach."""
+        return self.coresys.shield(coroutine)
 
     def sys_create_background_task(
         self, coroutine: Coroutine, *, eager_start: bool | None = None

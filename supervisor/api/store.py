@@ -1,6 +1,5 @@
 """Init file for Supervisor Home Assistant RESTful API."""
 
-import asyncio
 from typing import Any, cast
 
 from aiohttp import web
@@ -182,7 +181,7 @@ class APIStore(CoreSysAttributes):
     @api_process
     async def reload(self, request: web.Request) -> None:
         """Reload all app data from store."""
-        await asyncio.shield(self.sys_store.reload())
+        await self.sys_shield(self.sys_store.reload())
 
     @api_process
     async def store_info(self, request: web.Request) -> dict[str, Any]:
@@ -365,19 +364,19 @@ class APIStore(CoreSysAttributes):
     async def add_repository(self, request: web.Request) -> None:
         """Add repository to the store."""
         body = await api_validate(SCHEMA_ADD_REPOSITORY, request)
-        await asyncio.shield(self.sys_store.add_repository(body[ATTR_REPOSITORY]))
+        await self.sys_shield(self.sys_store.add_repository(body[ATTR_REPOSITORY]))
 
     @api_process
     async def remove_repository(self, request: web.Request) -> None:
         """Remove repository from the store."""
         repository: Repository = self._extract_repository(request)
-        await asyncio.shield(self.sys_store.remove_repository(repository))
+        await self.sys_shield(self.sys_store.remove_repository(repository))
 
     @api_process
     async def repositories_repository_repair(self, request: web.Request) -> None:
         """Repair repository."""
         repository: Repository = self._extract_repository(request)
-        await asyncio.shield(repository.reset())
+        await self.sys_shield(repository.reset())
 
         # If we have an execute reset suggestion on this repository, dismiss it and the issue
         for suggestion in self.sys_resolution.suggestions:

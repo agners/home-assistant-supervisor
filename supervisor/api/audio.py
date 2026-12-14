@@ -1,6 +1,5 @@
 """Init file for Supervisor Audio RESTful API."""
 
-import asyncio
 from collections.abc import Awaitable
 from dataclasses import asdict
 import logging
@@ -83,7 +82,7 @@ class APIAudio(APIPlugin[PluginAudio]):
     @api_process
     def reload(self, request: web.Request) -> Awaitable[None]:
         """Reload Audio information."""
-        return asyncio.shield(self.sys_host.sound.update())
+        return self.sys_shield(self.sys_host.sound.update())
 
     @api_process
     async def set_volume(self, request: web.Request) -> None:
@@ -92,7 +91,7 @@ class APIAudio(APIPlugin[PluginAudio]):
         application: bool = request.path.endswith("application")
         body = await api_validate(SCHEMA_VOLUME, request)
 
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_host.sound.set_volume(
                 source, body[ATTR_INDEX], body[ATTR_VOLUME], application
             )
@@ -105,7 +104,7 @@ class APIAudio(APIPlugin[PluginAudio]):
         application: bool = request.path.endswith("application")
         body = await api_validate(SCHEMA_MUTE, request)
 
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_host.sound.set_mute(
                 source, body[ATTR_INDEX], body[ATTR_ACTIVE], application
             )
@@ -117,13 +116,13 @@ class APIAudio(APIPlugin[PluginAudio]):
         source = _get_stream_type(request)
         body = await api_validate(SCHEMA_DEFAULT, request)
 
-        await asyncio.shield(self.sys_host.sound.set_default(source, body[ATTR_NAME]))
+        await self.sys_shield(self.sys_host.sound.set_default(source, body[ATTR_NAME]))
 
     @api_process
     async def set_profile(self, request: web.Request) -> None:
         """Set audio default sources."""
         body = await api_validate(SCHEMA_PROFILE, request)
 
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_host.sound.ativate_profile(body[ATTR_CARD], body[ATTR_NAME])
         )

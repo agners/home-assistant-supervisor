@@ -1,6 +1,5 @@
 """Init file for Supervisor DNS RESTful API."""
 
-import asyncio
 from collections.abc import Awaitable
 import logging
 from typing import Any
@@ -62,4 +61,4 @@ class APICoreDNS(APIPlugin[PluginDns]):
     @api_process
     def reset(self, request: web.Request) -> Awaitable[None]:
         """Reset CoreDNS plugin."""
-        return asyncio.shield(self.plugin.reset())
+        return self.sys_shield(self.plugin.reset())

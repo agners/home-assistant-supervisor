@@ -112,8 +112,9 @@ class APIRoot(CoreSysAttributes):
     @api_process
     async def refresh_updates(self, request: web.Request) -> None:
         """Refresh All system updates information."""
-        await asyncio.shield(
-            asyncio.gather(self.sys_updater.reload(), self.sys_store.reload())
+        await asyncio.gather(
+            self.sys_shield(self.sys_updater.reload()),
+            self.sys_shield(self.sys_store.reload()),
         )
 
     @api_process

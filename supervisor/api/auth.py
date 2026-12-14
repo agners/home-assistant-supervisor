@@ -1,6 +1,5 @@
 """Init file for Supervisor auth/SSO RESTful API."""
 
-import asyncio
 from collections.abc import Awaitable
 import logging
 from typing import Any, cast
@@ -124,7 +123,7 @@ class APIAuth(CoreSysAttributes):
     async def reset(self, request: web.Request) -> None:
         """Process reset password request."""
         body: dict[str, str] = await api_validate(SCHEMA_PASSWORD_RESET, request)
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_auth.change_password(body[ATTR_USERNAME], body[ATTR_PASSWORD])
         )
 

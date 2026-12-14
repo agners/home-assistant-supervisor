@@ -1,6 +1,5 @@
 """REST API for network."""
 
-import asyncio
 from collections.abc import Awaitable
 from ipaddress import IPv4Address, IPv4Interface, IPv6Address, IPv6Interface
 from typing import Any
@@ -643,7 +642,9 @@ class APINetwork(CoreSysAttributes):
         interface.mdns = body[ATTR_MDNS]
         interface.llmnr = body[ATTR_LLMNR]
 
-        job_id = await asyncio.shield(self.sys_host.network.apply_changes_v2(interface))
+        job_id = await self.sys_shield(
+            self.sys_host.network.apply_changes_v2(interface)
+        )
 
         updated = await self.sys_host.network.get_with_config(interface.name)
         # Settings are always persisted by this point; activation (if any was
@@ -709,12 +710,12 @@ class APINetwork(CoreSysAttributes):
             elif key == ATTR_LLMNR:
                 interface.llmnr = config
 
-        await asyncio.shield(self.sys_host.network.apply_changes(interface))
+        await self.sys_shield(self.sys_host.network.apply_changes(interface))
 
     @api_process
     def reload(self, _: web.Request) -> Awaitable[None]:
         """Reload network data."""
-        return asyncio.shield(
+        return self.sys_shield(
             self.sys_host.network.update(force_connectivity_check=True)
         )
 
@@ -804,4 +805,4 @@ class APINetwork(CoreSysAttributes):
             mdns=mdns_mode,
             llmnr=llmnr_mode,
         )
-        await asyncio.shield(self.sys_host.network.create_vlan(vlan_interface))
+        await self.sys_shield(self.sys_host.network.create_vlan(vlan_interface))

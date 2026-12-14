@@ -180,6 +180,24 @@ async def test_api_set_image(
     assert coresys.homeassistant.override_image is False
 
 
+@pytest.mark.usefixtures("container", "tmp_supervisor_data")
+async def test_api_restart_blocks_till_done(
+    core_api_client_with_root: tuple[TestClient, str], coresys: CoreSys
+):
+    """Test a restart started through the API is seen by block_till_done."""
+    api_client, root = core_api_client_with_root
+    release = asyncio.Event()
+
+    with patch.object(HomeAssistantCore, "_block_till_run", new=release.wait):
+        request = asyncio.create_task(api_client.post(f"{root}/restart"))
+        await asyncio.sleep(0.05)
+        assert await coresys.block_till_done(timeout=0.05) is False
+
+        release.set()
+        assert await coresys.block_till_done(timeout=1) is True
+        assert (await request).status == 200
+
+
 async def test_api_restart(
     core_api_client_with_root: tuple[TestClient, str],
     container: DockerContainer,

@@ -1,6 +1,5 @@
 """Common RESTful API endpoints shared by all Supervisor plugins."""
 
-import asyncio
 from collections.abc import Awaitable
 from typing import Any
 
@@ -70,10 +69,10 @@ class APIPlugin[P: PluginBase](CoreSysAttributes):
             raise self.plugin.errors.not_installed()
         if version == self.plugin.version:
             raise self.plugin.errors.already_installed(version=str(version))
-        await asyncio.shield(self.plugin.update(version))
+        await self.sys_shield(self.plugin.update(version))
 
     @api_process
     @require_running_system
     def restart(self, request: web.Request) -> Awaitable[None]:
         """Restart plugin."""
-        return asyncio.shield(self.plugin.restart())
+        return self.sys_shield(self.plugin.restart())

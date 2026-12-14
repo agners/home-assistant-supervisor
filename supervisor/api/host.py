@@ -239,7 +239,7 @@ class APIHost(CoreSysAttributes):
 
         # hostname
         if ATTR_HOSTNAME in body:
-            await asyncio.shield(
+            await self.sys_shield(
                 self.sys_host.control.set_hostname(body[ATTR_HOSTNAME])
             )
 
@@ -249,7 +249,7 @@ class APIHost(CoreSysAttributes):
         body = await api_validate(SCHEMA_SHUTDOWN, request)
         await self._check_ha_offline_migration(force=body[ATTR_FORCE])
 
-        return await asyncio.shield(self.sys_host.control.reboot())
+        return await self.sys_shield(self.sys_host.control.reboot())
 
     @api_process
     async def shutdown(self, request: web.Request) -> None:
@@ -257,12 +257,12 @@ class APIHost(CoreSysAttributes):
         body = await api_validate(SCHEMA_SHUTDOWN, request)
         await self._check_ha_offline_migration(force=body[ATTR_FORCE])
 
-        return await asyncio.shield(self.sys_host.control.shutdown())
+        return await self.sys_shield(self.sys_host.control.shutdown())
 
     @api_process
     def reload(self, request: web.Request) -> Awaitable[None]:
         """Reload host data."""
-        return asyncio.shield(self.sys_host.reload())
+        return self.sys_shield(self.sys_host.reload())
 
     @api_process
     async def services(self, request: web.Request) -> dict[str, Any]:

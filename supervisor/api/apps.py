@@ -1,6 +1,5 @@
 """Init file for Supervisor Home Assistant RESTful API."""
 
-import asyncio
 from collections.abc import Awaitable
 import logging
 from typing import Any, TypedDict
@@ -225,7 +224,7 @@ class APIApps(CoreSysAttributes):
     @api_process
     async def reload(self, request: web.Request) -> None:
         """Reload all app data from store."""
-        await asyncio.shield(self.sys_store.reload())
+        await self.sys_shield(self.sys_store.reload())
 
     async def info_data(self, app: App, request: web.Request) -> dict[str, Any]:
         """Build and return app information dict (raises on invalid state)."""
@@ -494,7 +493,7 @@ class APIApps(CoreSysAttributes):
         """Uninstall app."""
         app = self.get_app_for_request(request)
         body: dict[str, Any] = await api_validate(SCHEMA_UNINSTALL, request)
-        await asyncio.shield(
+        await self.sys_shield(
             self.sys_apps.uninstall(app.slug, remove_config=body[ATTR_REMOVE_CONFIG])
         )
 
@@ -503,21 +502,21 @@ class APIApps(CoreSysAttributes):
     async def start(self, request: web.Request) -> None:
         """Start app."""
         app = self.get_app_for_request(request)
-        if start_task := await asyncio.shield(app.start()):
+        if start_task := await self.sys_shield(app.start()):
             await start_task
 
     @api_process
     def stop(self, request: web.Request) -> Awaitable[None]:
         """Stop app."""
         app = self.get_app_for_request(request)
-        return asyncio.shield(app.stop())
+        return self.sys_shield(app.stop())
 
     @api_process
     @require_running_system
     async def restart(self, request: web.Request) -> None:
         """Restart app."""
         app: App = self.get_app_for_request(request)
-        if start_task := await asyncio.shield(app.restart()):
+        if start_task := await self.sys_shield(app.restart()):
             await start_task
 
     @api_process
@@ -527,7 +526,7 @@ class APIApps(CoreSysAttributes):
         app = self.get_app_for_request(request)
         body: dict[str, Any] = await api_validate(SCHEMA_REBUILD, request)
 
-        if start_task := await asyncio.shield(
+        if start_task := await self.sys_shield(
             self.sys_apps.rebuild(app.slug, force=body[ATTR_FORCE])
         ):
             await start_task
@@ -540,7 +539,7 @@ class APIApps(CoreSysAttributes):
             raise AppNotSupportedWriteStdinError(_LOGGER.error, app=app.slug)
 
         data = await request.read()
-        await asyncio.shield(app.write_stdin(data))
+        await self.sys_shield(app.write_stdin(data))
 
 
 def _pretty_services(app: App) -> list[str]:

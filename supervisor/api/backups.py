@@ -329,7 +329,7 @@ class APIBackups(CoreSysAttributes):
     @api_process
     async def reload(self, _: web.Request) -> bool:
         """Reload backup list."""
-        await asyncio.shield(self.sys_backups.reload())
+        await self.sys_shield(self.sys_backups.reload())
         return True
 
     @api_process
@@ -541,7 +541,7 @@ class APIBackups(CoreSysAttributes):
     async def freeze(self, request: web.Request):
         """Initiate manual freeze for external backup."""
         body = await api_validate(SCHEMA_FREEZE, request)
-        await asyncio.shield(self.sys_backups.freeze_all(**body))
+        await self.sys_shield(self.sys_backups.freeze_all(**body))
 
     @api_process
     async def thaw(self, request: web.Request):
@@ -653,7 +653,7 @@ class APIBackups(CoreSysAttributes):
                 await self.sys_run_in_executor(backup_writer.write, chunk)
             await self.sys_run_in_executor(backup_writer.close)
 
-            backup = await asyncio.shield(
+            backup = await self.sys_shield(
                 self.sys_backups.import_backup(
                     tar_file,
                     filename,

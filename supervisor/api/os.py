@@ -1,6 +1,5 @@
 """Init file for Supervisor HassOS RESTful API."""
 
-import asyncio
 from collections.abc import Awaitable
 import logging
 import re
@@ -183,30 +182,30 @@ class APIOS(CoreSysAttributes):
         body = await api_validate(SCHEMA_VERSION, request)
         version = body.get(ATTR_VERSION, self.sys_os.latest_version)
 
-        await asyncio.shield(self.sys_os.update(version))
+        await self.sys_shield(self.sys_os.update(version))
 
     @api_process
     def config_sync(self, request: web.Request) -> Awaitable[None]:
         """Trigger config reload on OS."""
-        return asyncio.shield(self.sys_os.config_sync())
+        return self.sys_shield(self.sys_os.config_sync())
 
     @api_process
     async def migrate_data(self, request: web.Request) -> None:
         """Trigger data disk migration on Host."""
         body = await api_validate(SCHEMA_DISK, request)
 
-        await asyncio.shield(self.sys_os.datadisk.migrate_disk(body[ATTR_DEVICE]))
+        await self.sys_shield(self.sys_os.datadisk.migrate_disk(body[ATTR_DEVICE]))
 
     @api_process
     def wipe_data(self, request: web.Request) -> Awaitable[None]:
         """Trigger data disk wipe on Host."""
-        return asyncio.shield(self.sys_os.datadisk.wipe_disk())
+        return self.sys_shield(self.sys_os.datadisk.wipe_disk())
 
     @api_process
     async def set_boot_slot(self, request: web.Request) -> None:
         """Change the active boot slot and reboot into it."""
         body = await api_validate(SCHEMA_SET_BOOT_SLOT, request)
-        await asyncio.shield(self.sys_os.set_boot_slot(body[ATTR_BOOT_SLOT]))
+        await self.sys_shield(self.sys_os.set_boot_slot(body[ATTR_BOOT_SLOT]))
 
     @api_process
     async def ssh_authorized_keys_list(self, request: web.Request) -> dict[str, Any]:
@@ -227,12 +226,12 @@ class APIOS(CoreSysAttributes):
     async def ssh_authorized_keys_add(self, request: web.Request) -> None:
         """Add an SSH authorized key for root on the host."""
         body = await api_validate(SCHEMA_SSH_AUTHORIZED_KEY, request)
-        await asyncio.shield(self.sys_os.add_ssh_authorized_key(body[ATTR_KEY]))
+        await self.sys_shield(self.sys_os.add_ssh_authorized_key(body[ATTR_KEY]))
 
     @api_process
     def ssh_authorized_keys_clear(self, request: web.Request) -> Awaitable[None]:
         """Remove all SSH authorized keys of root on the host."""
-        return asyncio.shield(self.sys_os.clear_ssh_authorized_keys())
+        return self.sys_shield(self.sys_os.clear_ssh_authorized_keys())
 
     @api_process
     async def list_data(self, request: web.Request) -> dict[str, Any]:
@@ -363,7 +362,7 @@ class APIOS(CoreSysAttributes):
                 _LOGGER.warning,
             )
 
-        await asyncio.shield(self.sys_os.update_raspberrypi_firmware())
+        await self.sys_shield(self.sys_os.update_raspberrypi_firmware())
 
     def _sync_rpi_firmware_blocked_issue(self, blocked: bool) -> None:
         """Create or dismiss the RPI_FIRMWARE_UPDATE_BLOCKED issue based on agent state."""
