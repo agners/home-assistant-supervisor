@@ -8,7 +8,7 @@ from functools import wraps
 import logging
 from typing import Any, cast
 
-from ..const import CoreState
+from ..const import STOPPING_STATES, CoreState
 from ..coresys import CoreSys, CoreSysAttributes
 from ..exceptions import (
     HassioError,
@@ -305,6 +305,16 @@ class Job(CoreSysAttributes):
 
             async def execute() -> Any:
                 """Run the method within the started job."""
+                # A stop waits for running tasks before it enters STOPPING, a
+                # job starting after that would be cut off by the teardown.
+                # Child jobs belong to a running job.
+                if job.parent_id is None and self.sys_core.state in STOPPING_STATES:
+                    return self._handle_job_condition_exception(
+                        JobConditionException(
+                            f"'{method.__qualname__}' blocked from execution, Supervisor is stopping"
+                        )
+                    )
+
                 with job.start():
                     try:
                         return await method(obj, *args, **kwargs)

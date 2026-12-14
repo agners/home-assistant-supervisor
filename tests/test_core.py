@@ -2,7 +2,8 @@
 
 # pylint: disable=W0212
 import asyncio
-from contextlib import suppress
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 import errno
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
@@ -12,7 +13,8 @@ from dbus_fast import DBusError, ErrorType, Variant
 import pytest
 
 from supervisor.const import AppStartup, CoreState
-from supervisor.coresys import CoreSys
+from supervisor.core import Core
+from supervisor.coresys import CoreSys, CoreSysAttributes
 from supervisor.dbus.const import DBUS_ERR_SYSTEMD_NO_SUCH_UNIT
 from supervisor.docker.supervisor import DockerSupervisor
 from supervisor.exceptions import (
@@ -29,6 +31,8 @@ from supervisor.hardware.helper import HwHelper
 from supervisor.homeassistant.core import HomeAssistantCore
 from supervisor.host.control import SystemControl
 from supervisor.host.info import InfoCenter
+from supervisor.jobs import SupervisorJob
+from supervisor.jobs.decorator import Job
 from supervisor.resolution.const import (
     ContextType,
     IssueType,
@@ -423,19 +427,16 @@ async def test_shutdown_skipped_during_startup(
     )
 
 
-async def test_stop_signals_stopping_complete(coresys: CoreSys):
-    """Test stop() sets stopping_complete before starting the teardown."""
-    await coresys.core.set_state(CoreState.RUNNING)
+@contextmanager
+def _mock_teardown(coresys: CoreSys) -> Generator[MagicMock]:
+    """Mock what Core tears down while stopping, return the loop stop mock.
 
-    stopping = asyncio.Event()
-    seen_at_api_stop: list[tuple[CoreState, bool]] = []
-
-    async def api_stop():
-        seen_at_api_stop.append((coresys.core.state, stopping.is_set()))
-
-    coresys._websession = AsyncMock()
+    Not a fixture: the event loop running the test is stopped through
+    loop.stop() as well, so the patch must end before the test returns.
+    """
+    coresys._websession = AsyncMock()  # pylint: disable=protected-access
     with (
-        patch.object(coresys.api, "stop", new=api_stop),
+        patch.object(coresys.api, "stop", new=AsyncMock()),
         patch.object(coresys.scheduler, "shutdown", new=AsyncMock()),
         patch.object(coresys.docker, "unload", new=AsyncMock()),
         patch.object(coresys.homeassistant.api, "close", new=AsyncMock()),
@@ -444,31 +445,183 @@ async def test_stop_signals_stopping_complete(coresys: CoreSys):
         patch.object(coresys.dbus, "unload", new=AsyncMock()),
         patch.object(coresys.loop, "stop") as loop_stop,
     ):
-        await coresys.core.stop(stopping_complete=stopping)
+        yield loop_stop
 
-    assert stopping.is_set()
+
+async def test_stop(coresys: CoreSys):
+    """Test stop() tears down in STOPPING state without waiting for tasks."""
+    await coresys.core.set_state(CoreState.RUNNING)
+    job = coresys.jobs.new_job("test_stop_running_job")
+    seen_at_api_stop: list[CoreState] = []
+
+    async def api_stop():
+        seen_at_api_stop.append(coresys.core.state)
+
+    with (
+        _mock_teardown(coresys) as loop_stop,
+        patch.object(coresys.api, "stop", new=api_stop),
+        job.start(),
+    ):
+        await coresys.core.stop()
+
     assert coresys.core.state == CoreState.CLOSE
-    # The event was set while STOPPING, before the API teardown began
-    assert seen_at_api_stop == [(CoreState.STOPPING, True)]
+    assert seen_at_api_stop == [CoreState.STOPPING]
     loop_stop.assert_called_once()
 
 
 @pytest.mark.parametrize(
     "state", [CoreState.STOPPING, CoreState.CLOSE], ids=["stopping", "close"]
 )
-async def test_stop_reentry_signals_event_without_teardown(
-    coresys: CoreSys, state: CoreState
+@pytest.mark.parametrize(
+    "stop_method",
+    [
+        pytest.param(lambda core: core.stop(), id="stop"),
+        pytest.param(lambda core: core.graceful_stop(1), id="graceful_stop"),
+    ],
+)
+async def test_stop_reentry_without_teardown(
+    coresys: CoreSys,
+    state: CoreState,
+    stop_method: Callable[[Core], Awaitable[None]],
 ):
-    """Test stop() while already stopping sets the event and does nothing else."""
+    """Test stopping while already stopping does nothing."""
     await coresys.core.set_state(state)
 
-    stopping = asyncio.Event()
     with patch.object(coresys.api, "stop", new=(api_stop := AsyncMock())):
-        await coresys.core.stop(stopping_complete=stopping)
+        await stop_method(coresys.core)
+        await asyncio.sleep(0)
 
-    assert stopping.is_set()
     api_stop.assert_not_called()
     assert coresys.core.state == state
+
+
+async def _run_job_until(job: SupervisorJob, release: asyncio.Event) -> None:
+    """Keep a job running until released."""
+    with job.start():
+        await release.wait()
+
+
+async def test_graceful_stop_waits_for_running_job(coresys: CoreSys):
+    """Test graceful_stop() enters STOPPING only once a running task is done."""
+    await coresys.core.set_state(CoreState.RUNNING)
+    job = coresys.jobs.new_job("test_graceful_stop_job", parent_id=None)
+    release = asyncio.Event()
+    job_task = coresys.create_task(_run_job_until(job, release))
+    await asyncio.sleep(0)
+
+    with _mock_teardown(coresys) as loop_stop:
+        stop_task = coresys.create_task(coresys.core.graceful_stop(10))
+        await asyncio.sleep(0.05)
+        assert not stop_task.done()
+        assert coresys.core.state == CoreState.RUNNING
+
+        release.set()
+        await job_task
+        await stop_task
+        await coresys.block_till_done()
+
+    assert coresys.core.state == CoreState.CLOSE
+    loop_stop.assert_called_once()
+
+
+async def test_graceful_stop_returns_in_stopping_before_teardown(coresys: CoreSys):
+    """Test graceful_stop() returns in STOPPING while the teardown still runs.
+
+    The API responds to /supervisor/restart once it returns. The state must
+    already be STOPPING then, so the system validation middleware rejects
+    requests sent after the response.
+    """
+    await coresys.core.set_state(CoreState.RUNNING)
+    teardown_release = asyncio.Event()
+
+    async def blocked_api_stop():
+        await teardown_release.wait()
+
+    with (
+        _mock_teardown(coresys) as loop_stop,
+        patch.object(coresys.api, "stop", new=blocked_api_stop),
+        patch.object(
+            type(coresys.core), "_update_last_boot", new=AsyncMock()
+        ) as update_last_boot,
+    ):
+        await coresys.core.graceful_stop(10)
+        assert coresys.core.state == CoreState.STOPPING
+        loop_stop.assert_not_called()
+
+        teardown_release.set()
+        await coresys.block_till_done()
+
+    update_last_boot.assert_awaited_once()
+    assert coresys.core.state == CoreState.CLOSE
+    loop_stop.assert_called_once()
+
+
+async def test_graceful_stop_after_timeout(
+    coresys: CoreSys, caplog: pytest.LogCaptureFixture
+):
+    """Test graceful_stop() stops anyway if a running task does not finish."""
+    await coresys.core.set_state(CoreState.RUNNING)
+    job = coresys.jobs.new_job("test_graceful_stop_hung_job", parent_id=None)
+    release = asyncio.Event()
+    job_task = coresys.create_task(_run_job_until(job, release))
+    await asyncio.sleep(0)
+
+    with _mock_teardown(coresys) as loop_stop:
+        await coresys.core.graceful_stop(0.01)
+        assert coresys.core.state == CoreState.STOPPING
+        assert "Task(s) still running after waiting 0 seconds: " in caplog.text
+        assert "_run_job_until" in caplog.text
+
+        release.set()
+        await job_task
+        await coresys.block_till_done()
+
+    loop_stop.assert_called_once()
+
+
+async def test_task_started_as_last_task_ends_runs_before_stopping(coresys: CoreSys):
+    """Test a task started right as the last running task ends is waited for.
+
+    The second task is started by the first one as it finishes, in the same
+    step that wakes graceful_stop() up. Its job must run before Supervisor
+    enters STOPPING, where it would be refused.
+    """
+
+    class TestClass(CoreSysAttributes):
+        """Test class."""
+
+        def __init__(self, coresys: CoreSys) -> None:
+            """Initialize the test class."""
+            self.coresys = coresys
+            self.states: list[CoreState] = []
+
+        @Job(name="test_task_started_as_last_task_ends", on_condition=JobException)
+        async def second(self) -> None:
+            """Record the state the job ran in."""
+            await asyncio.sleep(0)
+            self.states.append(self.coresys.core.state)
+
+    await coresys.core.set_state(CoreState.RUNNING)
+    test = TestClass(coresys)
+    release = asyncio.Event()
+
+    async def first_then_second() -> None:
+        await release.wait()
+        coresys.create_task(test.second())
+
+    with _mock_teardown(coresys):
+        chain_task = coresys.create_task(first_then_second())
+        await asyncio.sleep(0)
+        stop_task = coresys.create_task(coresys.core.graceful_stop(10))
+        await asyncio.sleep(0)
+
+        release.set()
+        await chain_task
+        await stop_task
+        await coresys.block_till_done()
+
+    assert test.states == [CoreState.RUNNING]
+    assert coresys.core.state == CoreState.CLOSE
 
 
 @pytest.fixture
@@ -906,7 +1059,7 @@ async def test_start_awaits_supervisor_auto_update(
             DockerSupervisor, "install", side_effect=install_side_effect
         ) as install,
         patch.object(DockerSupervisor, "update_start_tag", new=AsyncMock()),
-        patch.object(type(coresys.core), "stop", new=AsyncMock()),
+        patch.object(type(coresys.core), "graceful_stop", new=AsyncMock()),
     ):
         await coresys.core.start()
 
