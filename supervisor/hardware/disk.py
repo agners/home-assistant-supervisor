@@ -22,6 +22,8 @@ _MOUNTINFO: Path = Path("/proc/self/mountinfo")
 _BLOCK_DEVICE_CLASS = "/sys/class/block/{}"
 _BLOCK_DEVICE_EMMC_LIFE_TIME = "/sys/block/{}/device/life_time"
 _DEVICE_PATH = "/dev/{}"
+# Unit of st_blocks, independent of the filesystem block size
+_STAT_BLOCK_SIZE = 512
 
 
 class HwDisk(CoreSysAttributes):
@@ -120,6 +122,10 @@ class HwDisk(CoreSysAttributes):
         network mount: an I/O error from an unreachable server is that mount's
         problem and must not mark the whole system unhealthy.
 
+        Sizes are the space allocated on disk rather than the file lengths, to
+        match the used space reported for the filesystem. A sparse file counts
+        only for the blocks it holds, a small file for the full blocks it occupies.
+
         A file with several hard links is counted once, for the first link found.
         Pass the same `seen_hard_links` set to several calls to extend this across
         their paths.
@@ -161,7 +167,7 @@ class HwDisk(CoreSysAttributes):
                     if inode in seen_hard_links:
                         continue
                     seen_hard_links.add(inode)
-                size += stat.st_size
+                size += stat.st_blocks * _STAT_BLOCK_SIZE
                 continue
 
             child_result = self.get_dir_structure_sizes(

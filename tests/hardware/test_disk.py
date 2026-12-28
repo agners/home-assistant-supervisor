@@ -298,16 +298,18 @@ def test_get_dir_structure_sizes_hard_links(coresys: CoreSys, tmp_path: Path):
     video.write_bytes(b"x" * 1000)
     (archive / "same_dir.mp4").hardlink_to(video)
     (synced / "other_dir.mp4").hardlink_to(video)
-    (synced / "separate_copy.mp4").write_bytes(b"x" * 1000)
+    separate_copy = synced / "separate_copy.mp4"
+    separate_copy.write_bytes(b"x" * 1000)
+    expected = (video.stat().st_blocks + separate_copy.stat().st_blocks) * 512
 
     result = coresys.hardware.disk.get_dir_structure_sizes(tmp_path, max_depth=2)
 
-    assert result["used_bytes"] == 2000
-    assert sum(child["used_bytes"] for child in result["children"]) == 2000
+    assert result["used_bytes"] == expected
+    assert sum(child["used_bytes"] for child in result["children"]) == expected
 
     # Nothing is remembered between two independent calls
     result = coresys.hardware.disk.get_dir_structure_sizes(tmp_path)
-    assert result["used_bytes"] == 2000
+    assert result["used_bytes"] == expected
 
 
 def test_get_dir_sizes_hard_links_across_paths(coresys: CoreSys, tmp_path: Path):
@@ -320,14 +322,35 @@ def test_get_dir_sizes_hard_links_across_paths(coresys: CoreSys, tmp_path: Path)
     video = media / "video.mp4"
     video.write_bytes(b"x" * 1000)
     (share / "video.mp4").hardlink_to(video)
-    (share / "notes.txt").write_bytes(b"x" * 10)
+    notes = share / "notes.txt"
+    notes.write_bytes(b"x" * 10)
 
     result = coresys.hardware.disk.get_dir_sizes({"media": media, "share": share})
 
     assert result == [
-        {"id": "media", "label": "media", "used_bytes": 1000},
-        {"id": "share", "label": "share", "used_bytes": 10},
+        {"id": "media", "label": "media", "used_bytes": video.stat().st_blocks * 512},
+        {"id": "share", "label": "share", "used_bytes": notes.stat().st_blocks * 512},
     ]
+
+
+def test_get_dir_structure_sizes_allocated_space(coresys: CoreSys, tmp_path: Path):
+    """Test files count for the space allocated on disk, not for their length."""
+    small = tmp_path / "small.txt"
+    small.write_bytes(b"x" * 10)
+
+    sparse = tmp_path / "sparse.img"
+    with sparse.open("wb") as file:
+        file.write(b"x" * 4096)
+        file.truncate(64 * 1024 * 1024)
+
+    small_allocated = small.stat().st_blocks * 512
+    sparse_allocated = sparse.stat().st_blocks * 512
+    assert small_allocated > 10
+    assert sparse_allocated < 64 * 1024 * 1024
+
+    result = coresys.hardware.disk.get_dir_structure_sizes(tmp_path)
+
+    assert result == {"used_bytes": small_allocated + sparse_allocated}
 
 
 def test_try_get_emmc_life_time(coresys, tmp_path):
